@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/examples/examples.fsproj" />
+  <Project Path="src/orlhac/orlhac.fsproj" />
+  <Project Path="src/tests/tests.fsproj" />
+</Solution>
