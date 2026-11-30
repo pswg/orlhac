@@ -14,13 +14,13 @@ module Sudoku =
     let baseModel: Model =
         cpModel {
             for i in 0..8 do
-                // All cells in i-th row are different
+                // All cells in the i-th row are different
                 add (AllDifferent [ for j in 0..8 -> cells[i, j] ])
 
-                // All cells in i-th column are different
+                // All cells in the i-th column are different
                 add (AllDifferent [ for j in 0..8 -> cells[j, i] ])
 
-                // All cells in i-th 3x3 block are different
+                // All cells in the i-th 3x3 box are different
                 let r0, c0 = (i / 3) * 3, (i % 3) * 3
                 add (AllDifferent [ for j in 0..8 -> cells[r0 + (j / 3), c0 + (j % 3)] ])
         }

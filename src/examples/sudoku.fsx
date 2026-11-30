@@ -180,15 +180,16 @@ let renderBoard (state: GameState) (puzzles: (string * int option[,]) list) =
     let statsRows =
         let index = defaultArg state.Shown 0
 
-        match state.Stream.TryGet index with
-        | Some(_, s) ->
+        match state.Shown, state.Stream.TryGet index with
+        | Some _, Some(_, s) ->
             [
-                $"[bold]Solver statistics[/] [grey](at solution {index + 1})[/]"
+                $"[bold]Solver statistics[/] [grey](cumulative)[/]"
                 $"[grey]Wall time:[/] {s.WallTime.TotalMilliseconds:F1} ms"
                 $"[grey]Branches:[/]  {s.Branches}"
                 $"[grey]Conflicts:[/] {s.Conflicts}"
             ]
-        | None -> [ "[bold]Solver statistics[/]"; "[grey]n/a[/]" ]
+        | Some _, _ -> [ "[bold]Solver statistics[/]"; "[grey]n/a[/]" ]
+        | _ -> [ "" ]
 
     let sidePanel = Grid()
     sidePanel.AddColumn() |> ignore
@@ -222,8 +223,8 @@ let renderBoard (state: GameState) (puzzles: (string * int option[,]) list) =
 
         layout.AddRow(
             Markup(
-                "[grey]Arrows:[/] Move  [grey]1-9:[/] Fill  [grey]Space/Del/Bksp:[/] Clear  "
-                + "[grey]S:[/] Next solution  [grey]C:[/] Clear solution  [grey]O:[/] Open  [grey]Q:[/] Exit"
+                "[grey]Arrows:[/] Move  [grey]1-9:[/] Fill  [grey]Space/Del/Bksp:[/] Clear Hint  "
+                + "[grey]S:[/] Solve  [grey]C:[/] Clear  [grey]O:[/] Open  [grey]Q:[/] Exit"
             )
         )
         |> ignore
