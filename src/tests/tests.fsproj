@@ -13,6 +13,7 @@
     <Compile Include="ModelTests.fs" />
     <Compile Include="SolutionTests.fs" />
     <Compile Include="EnumerationTests.fs" />
+    <Compile Include="StatisticsTests.fs" />
   </ItemGroup>
 
   <ItemGroup>

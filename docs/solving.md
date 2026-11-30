@@ -57,6 +57,24 @@ The sequence is lazy. The solver pauses between pulls. The objective is dropped.
 solveAll model |> Seq.truncate 10 |> Seq.map (fun v -> v[x]) |> Seq.toList
 ```
 
+## Statistics
+
+`solveWithStats` returns the solution and the solver counters.
+
+```fsharp
+type SolverStats =
+    { WallTime: TimeSpan
+      Branches: int64
+      Conflicts: int64
+      ObjectiveValue: float option        // None without an objective or a solution
+      BestObjectiveBound: float option }  // same condition
+
+let solution, stats = solveWithStats model
+printfn "%A branches=%d" stats.WallTime stats.Branches
+```
+
+`solveAllWithStats : Model -> seq<SolutionValues * SolverStats>` pairs each solution with the counters at the time the solver found it. The counters are cumulative since the search started, not per solution. The objective is dropped, so both objective fields are always `None`.
+
 ## Compose models
 
 Models are immutable. Share a base model and extend it.

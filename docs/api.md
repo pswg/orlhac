@@ -132,3 +132,18 @@ let model =
             add (allDifferent [ for c in 0..3 -> cells[r, c] ])
     }
 ```
+
+## Statistics
+
+Module `SolverEngine`.
+
+```fsharp
+type SolverStats =
+    { WallTime: TimeSpan; Branches: int64; Conflicts: int64
+      ObjectiveValue: float option; BestObjectiveBound: float option }
+
+solveWithStats    : Model -> Solution * SolverStats
+solveAllWithStats : Model -> seq<SolutionValues * SolverStats>
+```
+
+See [Solving](solving.md#statistics).

@@ -93,7 +93,6 @@ The following features are planned but have not been implemented or are still in
   - Allowed table constraints
   - Forbidden table constraints
   - Circuit constraints
-- Retrieving model and solver statistics
 - Setting solver limits
 - Other types of problem solvers
   - Linear programming

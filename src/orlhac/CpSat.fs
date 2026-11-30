@@ -1,6 +1,8 @@
 #nowarn "3391"
 namespace Orlhac
 
+open Google.OrTools.LinearSolver
+
 /// A pure, declarative wrapper over the OR-Tools CP-SAT API.
 /// Models are built as plain data (variables, expressions, constraints) and only translated
 /// into a native CpModel by SolverEngine.solve.
@@ -227,35 +229,56 @@ module CpSat =
         /// Continues from an earlier stage (used by `let` after an operation inside a loop).
         member b.For(stage: ModelStage<'a>, body: 'a -> ModelStage<'b>) : ModelStage<'b> =
             let next = b.For(stage.Items, body)
-            { next with Model = Model.merge stage.Model next.Model }
+
+            { next with
+                Model = Model.merge stage.Model next.Model
+            }
 
         member _.Run(stage: ModelStage<'a>) : Model = stage.Model
 
         [<CustomOperation("add", MaintainsVariableSpace = true)>]
         member _.Add(s: ModelStage<'a>, [<ProjectionParameter>] c: 'a -> Constraint) : ModelStage<'a> =
-            { s with Model = s.Items |> List.fold (fun m x -> Model.add (c x) m) s.Model }
+            { s with
+                Model = s.Items |> List.fold (fun m x -> Model.add (c x) m) s.Model
+            }
 
         /// Adds many constraints at once, e.g. from a list comprehension.
         [<CustomOperation("addAll", MaintainsVariableSpace = true)>]
         member _.AddAll(s: ModelStage<'a>, [<ProjectionParameter>] cs: 'a -> Constraint seq) : ModelStage<'a> =
-            { s with Model = s.Items |> List.fold (fun m x -> Model.addAll (cs x) m) s.Model }
+            { s with
+                Model = s.Items |> List.fold (fun m x -> Model.addAll (cs x) m) s.Model
+            }
 
         /// Builds on an existing model: its constraints (and objective) come first, and anything
         /// written after it in the block extends or overrides it.
         [<CustomOperation("extend", MaintainsVariableSpace = true)>]
         member _.Extend(s: ModelStage<'a>, [<ProjectionParameter>] other: 'a -> Model) : ModelStage<'a> =
-            { s with Model = s.Items |> List.fold (fun m x -> Model.merge m (other x)) s.Model }
+            { s with
+                Model = s.Items |> List.fold (fun m x -> Model.merge m (other x)) s.Model
+            }
 
         [<CustomOperation("maximize", MaintainsVariableSpace = true)>]
         member _.Maximize(s: ModelStage<'a>, [<ProjectionParameter>] e: 'a -> Expr) : ModelStage<'a> =
             match List.tryLast s.Items with
-            | Some x -> { s with Model = { s.Model with Objective = Some(Maximize(e x)) } }
+            | Some x ->
+                { s with
+                    Model =
+                        { s.Model with
+                            Objective = Some(Maximize(e x))
+                        }
+                }
             | None -> s
 
         [<CustomOperation("minimize", MaintainsVariableSpace = true)>]
         member _.Minimize(s: ModelStage<'a>, [<ProjectionParameter>] e: 'a -> Expr) : ModelStage<'a> =
             match List.tryLast s.Items with
-            | Some x -> { s with Model = { s.Model with Objective = Some(Minimize(e x)) } }
+            | Some x ->
+                { s with
+                    Model =
+                        { s.Model with
+                            Objective = Some(Minimize(e x))
+                        }
+                }
             | None -> s
 
     let cpModel = ModelBuilder()
@@ -357,6 +380,21 @@ module CpSat =
             | Feasible of SolutionValues
             | Infeasible
             | Unknown
+
+        /// Counters reported by the native solver.
+        type SolverStats =
+            {
+                /// Wall-clock time spent searching.
+                WallTime: System.TimeSpan
+                /// Number of search branches.
+                Branches: int64
+                /// Number of conflicts.
+                Conflicts: int64
+                /// Objective value of the solution found; None without an objective or a solution.
+                ObjectiveValue: float option
+                /// Best proven bound on the objective; None without an objective or a solution.
+                BestObjectiveBound: float option
+            }
 
         let private toNativeDomain (d: IntDomain) : Domain =
             match d with
@@ -573,7 +611,7 @@ module CpSat =
 
             native, vars
 
-        let solve (model: Model) : Solution =
+        let private run (model: Model) : Solution * SolverStats =
             let native, vars = build model
             let solver = new CpSolver()
             let status = solver.Solve native
@@ -584,17 +622,45 @@ module CpSat =
                 |> Map.ofSeq
                 |> SolutionValues
 
-            match status with
-            | CpSolverStatus.Optimal -> Optimal(results ())
-            | CpSolverStatus.Feasible -> Feasible(results ())
-            | CpSolverStatus.Infeasible -> Infeasible
-            | _ -> Unknown
+            let solution =
+                match status with
+                | CpSolverStatus.Optimal -> Optimal(results ())
+                | CpSolverStatus.Feasible -> Feasible(results ())
+                | CpSolverStatus.Infeasible -> Infeasible
+                | _ -> Unknown
+
+            let hasObjective =
+                model.Objective.IsSome
+                && (match solution with
+                    | Optimal _
+                    | Feasible _ -> true
+                    | _ -> false)
+
+            let stats =
+                {
+                    WallTime = System.TimeSpan.FromSeconds(solver.WallTime())
+                    Branches = solver.NumBranches()
+                    Conflicts = solver.NumConflicts()
+                    ObjectiveValue = if hasObjective then Some solver.ObjectiveValue else None
+                    BestObjectiveBound =
+                        if hasObjective then
+                            Some solver.BestObjectiveBound
+                        else
+                            None
+                }
+
+            solution, stats
+
+        let solve (model: Model) : Solution = run model |> fst
+
+        /// Like solve, and also returns the solver's statistics.
+        let solveWithStats (model: Model) : Solution * SolverStats = run model
 
         /// Hands each solution to a bounded queue, blocking the solver until the consumer asks for more.
         type private SolutionCollector
             (
                 vars: Dictionary<string, IntVar>,
-                queue: System.Collections.Concurrent.BlockingCollection<SolutionValues>,
+                queue: System.Collections.Concurrent.BlockingCollection<SolutionValues * SolverStats>,
                 token: System.Threading.CancellationToken
             ) =
             inherit CpSolverSolutionCallback()
@@ -606,18 +672,28 @@ module CpSat =
                     |> Map.ofSeq
                     |> SolutionValues
 
+                // Cumulative counters at the moment this solution was found. The objective is dropped.
+                let stats =
+                    {
+                        WallTime = System.TimeSpan.FromSeconds(this.WallTime())
+                        Branches = this.NumBranches()
+                        Conflicts = this.NumConflicts()
+                        ObjectiveValue = None
+                        BestObjectiveBound = None
+                    }
+
                 try
-                    queue.Add(values, token)
+                    queue.Add((values, stats), token)
                 with :? System.OperationCanceledException ->
                     this.StopSearch()
 
-        /// Lazily enumerates every solution of the model; any objective is ignored.
-        /// Each enumeration starts a fresh search, and the solver pauses between pulls, so an
-        /// enumerator resumes where it left off. Abandoning or disposing it early stops the solver.
-        let solveAll (model: Model) : seq<SolutionValues> =
+        let private enumerate (model: Model) : seq<SolutionValues * SolverStats> =
             seq {
                 let native, vars = build { model with Objective = None }
-                use queue = new System.Collections.Concurrent.BlockingCollection<SolutionValues>(1)
+
+                use queue =
+                    new System.Collections.Concurrent.BlockingCollection<SolutionValues * SolverStats>(1)
+
                 use cts = new System.Threading.CancellationTokenSource()
                 use callback = new SolutionCollector(vars, queue, cts.Token)
                 let solver = new CpSolver()
@@ -640,3 +716,13 @@ module CpSat =
                     with :? System.AggregateException as e ->
                         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw()
             }
+
+        /// Lazily enumerates every solution of the model; any objective is ignored.
+        /// Each enumeration starts a fresh search, and the solver pauses between pulls, so an
+        /// enumerator resumes where it left off. Abandoning or disposing it early stops the solver.
+        let solveAll (model: Model) : seq<SolutionValues> = enumerate model |> Seq.map fst
+
+        /// Like solveAll, and pairs each solution with the solver's statistics. The counters are
+        /// cumulative since the search started, not per solution. The objective is ignored, so
+        /// its fields are always None.
+        let solveAllWithStats (model: Model) : seq<SolutionValues * SolverStats> = enumerate model
